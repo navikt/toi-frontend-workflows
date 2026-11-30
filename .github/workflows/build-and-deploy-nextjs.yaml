@@ -443,7 +443,7 @@ jobs:
 
       - name: 📝 Deployment Oppsummering
         if: success()
-        uses: navikt/toi-frontend-workflows/.github/actions/deployment-success-summary@v4
+        uses: navikt/toi-frontend-workflows/.github/actions/deployment-success-summary@144036cf67db45b81d68eaa3248f96453b8643de # v4
         with:
           image: ${{ needs.build.outputs.image }}
           branch: ${{ github.ref_name }}
@@ -452,7 +452,7 @@ jobs:
 
       - name: ⚠️ Deployment Feilet
         if: failure()
-        uses: navikt/toi-frontend-workflows/.github/actions/deployment-failure-summary@v4
+        uses: navikt/toi-frontend-workflows/.github/actions/deployment-failure-summary@144036cf67db45b81d68eaa3248f96453b8643de # v4
         with:
           image: ${{ needs.build.outputs.image }}
           branch: ${{ github.ref_name }}
@@ -479,7 +479,7 @@ jobs:
 
       - name: 📝 Deployment Oppsummering
         if: success()
-        uses: navikt/toi-frontend-workflows/.github/actions/deployment-success-summary@v4
+        uses: navikt/toi-frontend-workflows/.github/actions/deployment-success-summary@144036cf67db45b81d68eaa3248f96453b8643de # v4
         with:
           image: ${{ needs.build.outputs.image }}
           branch: ${{ github.ref_name }}
@@ -488,7 +488,7 @@ jobs:
 
       - name: ⚠️ Deployment Feilet
         if: failure()
-        uses: navikt/toi-frontend-workflows/.github/actions/deployment-failure-summary@v4
+        uses: navikt/toi-frontend-workflows/.github/actions/deployment-failure-summary@144036cf67db45b81d68eaa3248f96453b8643de # v4
         with:
           image: ${{ needs.build.outputs.image }}
           branch: ${{ github.ref_name }}
