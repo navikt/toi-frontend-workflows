@@ -118,7 +118,7 @@ jobs:
           registry-url: 'https://npm.pkg.github.com'
 
       - name: 📥 Installer Avhengigheter
-        uses: navikt/toi-frontend-workflows/.github/actions/install-pnpm-dependencies@v4
+        uses: navikt/toi-frontend-workflows/.github/actions/install-pnpm-dependencies@v5
         env:
           NODE_AUTH_TOKEN: ${{ secrets.READER_TOKEN }}
 
@@ -130,7 +130,7 @@ jobs:
         run: echo "CDN_ASSET_PREFIX=https://cdn.nav.no/$TEAM/$APP" >> "$GITHUB_ENV"
 
       - name: 🛠️ Bygg Next applikasjon
-        uses: navikt/toi-frontend-workflows/.github/actions/build-next-pnpm@v4
+        uses: navikt/toi-frontend-workflows/.github/actions/build-next-pnpm@v5
 
       - name: ☁️ Last opp statiske filer til CDN
         if: ${{ inputs.cdn-upload }}
@@ -194,7 +194,7 @@ jobs:
           registry-url: 'https://npm.pkg.github.com'
 
       - name: 📥 Installer Avhengigheter
-        uses: navikt/toi-frontend-workflows/.github/actions/install-pnpm-dependencies@v4
+        uses: navikt/toi-frontend-workflows/.github/actions/install-pnpm-dependencies@v5
         env:
           NODE_AUTH_TOKEN: ${{ secrets.READER_TOKEN }}
 
@@ -307,7 +307,7 @@ jobs:
       id-token: write
     steps:
       - name: 🚀 Start testserver
-        uses: navikt/toi-frontend-workflows/.github/actions/next-testserver@v4
+        uses: navikt/toi-frontend-workflows/.github/actions/next-testserver@v5
         with:
           node-version: ${{ inputs.node-version }}
           cache-key: ${{ needs.test-build.outputs.cache-key }}
@@ -351,7 +351,7 @@ jobs:
           registry-url: 'https://npm.pkg.github.com'
 
       - name: 📥 Installer Avhengigheter
-        uses: navikt/toi-frontend-workflows/.github/actions/install-pnpm-dependencies@v4
+        uses: navikt/toi-frontend-workflows/.github/actions/install-pnpm-dependencies@v5
         env:
           NODE_AUTH_TOKEN: ${{ secrets.READER_TOKEN }}
 
@@ -401,7 +401,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: 🚀 Start testserver
-        uses: navikt/toi-frontend-workflows/.github/actions/next-testserver@v4
+        uses: navikt/toi-frontend-workflows/.github/actions/next-testserver@v5
         with:
           node-version: ${{ inputs.node-version }}
           cache-key: ${{ needs.test-build.outputs.cache-key }}
@@ -499,7 +499,7 @@ jobs:
     needs: [build, deploy-til-prod, deploy-til-prod2]
     # !cancelled() trengs: implisitt success() er usann når testjobber eller valgfri prod2 er hoppet over
     if: ${{ !cancelled() && needs.deploy-til-prod.result == 'success' && (inputs.prod2-yaml-path == '' || needs.deploy-til-prod2.result == 'success') && needs.build.outputs.baseimage-digest != '' }}
-    uses: navikt/toi-frontend-workflows/.github/workflows/lagre-digest.yaml@v4
+    uses: navikt/toi-frontend-workflows/.github/workflows/lagre-digest.yaml@v5
     with:
       image: ${{ inputs.baseimage }}
       digest: ${{ needs.build.outputs.baseimage-digest }}
