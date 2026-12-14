@@ -7,10 +7,10 @@ on:
         type: string
         default: '26.13.0'
         description: 'Node-versjon for bygg og test.'
-      playwright-command:
+      playwright-script:
         type: string
         default: ''
-        description: 'Playwright-kommando fra kallende workflow, for eksempel pnpm run test. Tom verdi hopper over Playwright.'
+        description: 'Navnet på Playwright-scriptet i package.json, for eksempel test. Tom verdi hopper over Playwright.'
       playwright-shards:
         type: number
         default: 1
@@ -27,8 +27,8 @@ on:
 permissions: {}
 
 jobs:
-  build:
-    name: Bygg PR-en
+  verify:
+    name: Verifiser Dependabot-commiten
     if: >-
       github.event_name == 'pull_request'
       && github.actor == 'dependabot[bot]'
@@ -36,18 +36,79 @@ jobs:
       && github.event.pull_request.head.repo.full_name == github.repository
       && github.event.pull_request.commits == 1
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 5
     permissions:
-      contents: read
+      pull-requests: read
     outputs:
       shards: ${{ steps.shards.outputs.shards }}
     steps:
+      - name: Sjekk at PR-en har én signert Dependabot-commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          commit=$(gh api "repos/$REPO/pulls/$PR_NUMBER/commits?per_page=2" --jq '
+            if length == 1
+              and .[0].author.login == "dependabot[bot]"
+              and .[0].committer.login == "web-flow"
+              and .[0].commit.verification.verified == true
+            then .[0].sha
+            else ""
+            end')
+          if [[ -z "$commit" || "$commit" != "$HEAD_SHA" ]]; then
+            echo "::error::Validering krever én signert Dependabot-commit som samsvarer med PR-hodet i hendelsen."
+            exit 1
+          fi
+
+      - name: Valider Playwright-innstillinger
+        id: shards
+        if: inputs.playwright-script != ''
+        shell: bash
+        env:
+          PLAYWRIGHT_SCRIPT: ${{ inputs.playwright-script }}
+          PLAYWRIGHT_SHARDS: ${{ inputs.playwright-shards }}
+        run: |
+          if [[ ! "$PLAYWRIGHT_SCRIPT" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.:-]*$ ]]; then
+            echo "::error::playwright-script må være et scriptnavn fra package.json, ikke en kommando."
+            exit 1
+          fi
+          if [[ ! "$PLAYWRIGHT_SHARDS" =~ ^[1-9][0-9]{0,2}$ ]] || (( PLAYWRIGHT_SHARDS > 256 )); then
+            echo "::error::playwright-shards må være et heltall fra 1 til 256."
+            exit 1
+          fi
+          shards=$(jq -cn --argjson antall "$PLAYWRIGHT_SHARDS" '[range(1; $antall + 1)]')
+          echo "shards=$shards" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Bygg PR-en
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
       - &checkout
-        name: Hent PR-commiten
+        name: Hent GitHubs merge-commit for hendelsen
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
+
+      - &verify-checkout
+        name: Sjekk PR-hodet i merge-commiten
+        shell: bash
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # Rå commitdata beholder foreldre også ved grunn checkout.
+          foreldre=$(git cat-file commit HEAD | sed -n '1,/^$/s/^parent //p')
+          parent_pattern=$'^[0-9a-f]+\n'
+          if [[ -z "$HEAD_SHA" || ! "$foreldre" =~ $parent_pattern"$HEAD_SHA"$ ]]; then
+            echo "::error::Merge-commiten inneholder ikke det verifiserte PR-hodet."
+            exit 1
+          fi
 
       - &setup-pnpm
         name: Sett opp pnpm
@@ -70,23 +131,10 @@ jobs:
       - name: Bygg Next.js
         uses: navikt/toi-frontend-workflows/.github/actions/build-next-pnpm@83c6e397d241bbf4cfb2b6d9256f15e97d1827a5 # v5
 
-      - name: Beregn Playwright-shards
-        id: shards
-        if: inputs.playwright-command != ''
-        env:
-          PLAYWRIGHT_SHARDS: ${{ inputs.playwright-shards }}
-        run: |
-          if [[ ! "$PLAYWRIGHT_SHARDS" =~ ^[1-9][0-9]{0,2}$ ]] || (( PLAYWRIGHT_SHARDS > 256 )); then
-            echo "::error::playwright-shards må være et heltall fra 1 til 256."
-            exit 1
-          fi
-          shards=$(jq -cn --argjson antall "$PLAYWRIGHT_SHARDS" '[range(1; $antall + 1)]')
-          echo "shards=$shards" >> "$GITHUB_OUTPUT"
-
   playwright:
     name: Playwright (${{ matrix.shard }}/${{ inputs.playwright-shards }})
-    needs: build
-    if: inputs.playwright-command != ''
+    needs: [verify, build]
+    if: inputs.playwright-script != ''
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -94,9 +142,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(needs.build.outputs.shards) }}
+        shard: ${{ fromJSON(needs.verify.outputs.shards) }}
     steps:
       - *checkout
+      - *verify-checkout
       - *setup-pnpm
       - *setup-node
       - *install
@@ -122,7 +171,16 @@ jobs:
 
       - name: Kjør Playwright
         shell: bash
-        run: ${{ inputs.playwright-command }}${{ inputs.playwright-shards > 1 && format(' --shard={0}/{1}', matrix.shard, inputs.playwright-shards) || '' }}
+        env:
+          PLAYWRIGHT_SCRIPT: ${{ inputs.playwright-script }}
+          PLAYWRIGHT_SHARD: ${{ matrix.shard }}
+          PLAYWRIGHT_SHARDS: ${{ inputs.playwright-shards }}
+        run: |
+          argumenter=()
+          if [[ "$PLAYWRIGHT_SHARDS" != 1 ]]; then
+            argumenter+=("--shard=$PLAYWRIGHT_SHARD/$PLAYWRIGHT_SHARDS")
+          fi
+          pnpm run "$PLAYWRIGHT_SCRIPT" "${argumenter[@]}"
 
   automerge:
     name: Merge Dependabot-oppdateringen
@@ -130,7 +188,7 @@ jobs:
     if: >-
       !cancelled()
       && needs.build.result == 'success'
-      && (inputs.playwright-command == '' || needs.playwright.result == 'success')
+      && (inputs.playwright-script == '' || needs.playwright.result == 'success')
     uses: navikt/toi-github-actions-workflows/.github/workflows/dependabot-automerge.yaml@13396a3b4d9ccf0de8150b10c8b912b09cad5030 # v20
     with:
       deploy-workflow-filnavn: ${{ inputs.deploy-workflow-filnavn }}
