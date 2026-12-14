@@ -1,0 +1,140 @@
+name: Bygg, test og merge Dependabot-oppdateringer med pnpm
+
+on:
+  workflow_call:
+    inputs:
+      node-version:
+        type: string
+        default: '26.13.0'
+        description: 'Node-versjon for bygg og test.'
+      playwright-command:
+        type: string
+        default: ''
+        description: 'Playwright-kommando fra kallende workflow, for eksempel pnpm run test. Tom verdi hopper over Playwright.'
+      playwright-shards:
+        type: number
+        default: 1
+        description: 'Antall parallelle Playwright-shards, fra 1 til 256.'
+      deploy-workflow-filnavn:
+        type: string
+        default: ''
+        description: 'Deploy-workflows som startes på målbranchen etter merge. Skill navn med mellomrom eller linjeskift. Tom verdi gir ingen deploy.'
+    secrets:
+      READER_TOKEN:
+        required: true
+        description: 'Dependabot-secret med kun lesetilgang til pakkeregistret.'
+
+permissions: {}
+
+jobs:
+  build:
+    name: Bygg PR-en
+    if: >-
+      github.event_name == 'pull_request'
+      && github.actor == 'dependabot[bot]'
+      && github.event.pull_request.user.login == 'dependabot[bot]'
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && github.event.pull_request.commits == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      shards: ${{ steps.shards.outputs.shards }}
+    steps:
+      - &checkout
+        name: Hent PR-commiten
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - &setup-pnpm
+        name: Sett opp pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+
+      - &setup-node
+        name: Sett opp Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: ${{ inputs.node-version }}
+          registry-url: 'https://npm.pkg.github.com'
+          package-manager-cache: false
+
+      - &install
+        name: Installer avhengigheter fra lockfilen
+        uses: navikt/toi-frontend-workflows/.github/actions/install-pnpm-dependencies@83c6e397d241bbf4cfb2b6d9256f15e97d1827a5 # v5
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.READER_TOKEN }}
+
+      - name: Bygg Next.js
+        uses: navikt/toi-frontend-workflows/.github/actions/build-next-pnpm@83c6e397d241bbf4cfb2b6d9256f15e97d1827a5 # v5
+
+      - name: Beregn Playwright-shards
+        id: shards
+        if: inputs.playwright-command != ''
+        env:
+          PLAYWRIGHT_SHARDS: ${{ inputs.playwright-shards }}
+        run: |
+          if [[ ! "$PLAYWRIGHT_SHARDS" =~ ^[1-9][0-9]{0,2}$ ]] || (( PLAYWRIGHT_SHARDS > 256 )); then
+            echo "::error::playwright-shards må være et heltall fra 1 til 256."
+            exit 1
+          fi
+          shards=$(jq -cn --argjson antall "$PLAYWRIGHT_SHARDS" '[range(1; $antall + 1)]')
+          echo "shards=$shards" >> "$GITHUB_OUTPUT"
+
+  playwright:
+    name: Playwright (${{ matrix.shard }}/${{ inputs.playwright-shards }})
+    needs: build
+    if: inputs.playwright-command != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.build.outputs.shards) }}
+    steps:
+      - *checkout
+      - *setup-pnpm
+      - *setup-node
+      - *install
+
+      - name: Installer nettlesere og bygg for test
+        run: |
+          pnpm exec playwright install --with-deps
+          pnpm run test-build
+
+      - name: Start testserver
+        run: |
+          cp -r public .next/standalone/
+          cp -r .next/static .next/standalone/.next/
+          HOSTNAME=127.0.0.1 PORT=1337 node .next/standalone/server.js &
+          for forsok in {1..30}; do
+            if curl -s http://localhost:1337 > /dev/null 2>&1; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "::error::Testserveren startet ikke innen 60 sekunder."
+          exit 1
+
+      - name: Kjør Playwright
+        shell: bash
+        run: ${{ inputs.playwright-command }}${{ inputs.playwright-shards > 1 && format(' --shard={0}/{1}', matrix.shard, inputs.playwright-shards) || '' }}
+
+  automerge:
+    name: Merge Dependabot-oppdateringen
+    needs: [build, playwright]
+    if: >-
+      !cancelled()
+      && needs.build.result == 'success'
+      && (inputs.playwright-command == '' || needs.playwright.result == 'success')
+    uses: navikt/toi-github-actions-workflows/.github/workflows/dependabot-automerge.yaml@13396a3b4d9ccf0de8150b10c8b912b09cad5030 # v20
+    with:
+      deploy-workflow-filnavn: ${{ inputs.deploy-workflow-filnavn }}
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
